@@ -83,34 +83,38 @@ def download_season(season: int, dest_dir: Path, overwrite: bool = False) -> Pat
 
 def read_season(path: Path) -> DataFrame:
     """Read one landed parquet file and add lineage columns."""
-
-    # TODO 2 — read the file with Spark and add two lineage columns:
+    df = spark.read.parquet(str(path))
+    df_with_lineage = (
+        df.withColumn("_source_file", F.col("_metadata.file_path"))
+        .withColumn("_ingested_at", F.current_timestamp())
+    )
+    return df_with_lineage
+    # why - read the file with Spark and add two lineage columns:
     #   _source_file  : the file each row came from
     #   _ingested_at  : when this load ran
-    #   Hint: Spark exposes a hidden `_metadata` struct on file reads; `_metadata.file_path`
-    #   is what you want. F.current_timestamp() covers the second column.
-    #   Keep every original column — this is the bronze layer.
-    #   [EXAM] Know the difference between reading a path (spark.read.parquet) and reading a
-    #   governed table (spark.table) — Unity Catalog permissions apply to both, differently.
-    raise NotImplementedError("TODO 2")
 
 # COMMAND ----------
 
 def validate(df: DataFrame, season: int) -> None:
     """Fail fast if the season's data isn't what the rest of the pipeline expects."""
-
-    # Check 1 (done, use it as a pattern): every required column is present.
+    # Check 1: every required column is present.
     missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
+    n_rows = df.count()
     if missing:
         raise ValueError(f"{season}: missing required columns {missing}")
-
-    # TODO 3 — add three more checks, each raising ValueError with a clear message:
-    #   a) The file contains only the season we asked for (count rows where season != season).
-    #   b) No nulls in the play key: game_id and play_id.
-    #   c) (game_id, play_id) is unique — no duplicated plays.
-    #   Then log the row count so you can eyeball it (a regular season is roughly 45–50k plays).
-    #   Watch the type of what you're comparing: `season` in the DataFrame vs. the int argument.
-    raise NotImplementedError("TODO 3")
+    # Check 2: season does not contain rows from other seasons
+    missing_seasons = df.filter(df["season"] != season).count()
+    if missing_seasons:
+        raise ValueError(f"{season} contains {missing_seasons} rows from other season.")
+    # Check 3: the file contains no nulls in the play key (game_id and play_id)
+    null_values = df.filter(F.col("game_id").isNull() | F.col("play_id").isNull()).count()
+    if null_values > 0:
+        raise ValueError(f"{season} contains {null_values} null values.")
+    # Check 4: the file contains no duplicate plays (game_id, play_id)
+    n_unique_plays = df.select(["game_id", "play_id"]).distinct().count()
+    if n_rows != n_unique_plays:
+        raise ValueError(f"{season} contains {n_rows - n_unique_plays} duplicate rows.")
+    log.info(f"Validated {season} with {n_rows} rows.")
 
 # COMMAND ----------
 
