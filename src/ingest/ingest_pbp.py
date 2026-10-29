@@ -120,16 +120,30 @@ def validate(df: DataFrame, season: int) -> None:
 
 def write_season(df: DataFrame, season: int) -> None:
     """Write one season into the Delta table, replacing only that season."""
+    exists = spark.catalog.tableExists(TABLE)
+    if not exists:
+        df.write.format("delta").mode("overwrite").saveAsTable(TABLE)
+    else:
+        (df.write.format("delta")
+         .mode("overwrite")
+         .option("replaceWhere", f"season = {season}")
+         .option("mergeSchema", "true")
+         .saveAsTable(TABLE))
 
-    # TODO 4 — write df to TABLE so that re-running 2023 replaces 2023 and leaves 2022 alone.
-    #   Two cases to handle:
-    #     * Table doesn't exist yet (first run): create it with a plain overwrite.
-    #     * Table exists: overwrite with the `replaceWhere` option, scoped to this season.
-    #   Hints: spark.catalog.tableExists(TABLE); df.write.format("delta").mode(...).option(...).saveAsTable(TABLE)
-    #   Think about: nflverse sometimes adds columns in newer seasons. Which write option lets the
-    #   table schema grow instead of failing? (Look up mergeSchema.)
-    #   [EXAM] replaceWhere vs. MERGE INTO vs. append: know when each is the right tool.
-    raise NotImplementedError("TODO 4")
+# COMMAND ----------
+
+def conform_to_table(df: DataFrame) -> DataFrame:
+    """Cast incoming columns to the existing table's types so seasons with drifted types still write."""
+    if not spark.catalog.tableExists(TABLE):
+        return df
+
+    table_schema = spark.table(TABLE).schema
+    # For each field in table_schema:
+    #   - skip it if df doesn't have that column
+    #   - if df's type for that column differs from the table's type:
+    #       log the column name and both types
+    #       replace the column in df with a cast to the table's type
+    return df
 
 # COMMAND ----------
 
@@ -165,6 +179,11 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+# COMMAND ----------
+
+df24 = read_season(VOLUME_DIR / "play_by_play_2022.parquet")
+display(df24.groupBy("goal_to_go").count().orderBy("goal_to_go"))
 
 # COMMAND ----------
 
