@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 """
 ingest_pbp.py — land nflverse play-by-play in Unity Catalog as a Delta table.
 
@@ -63,18 +67,17 @@ def download_season(season: int, dest_dir: Path, overwrite: bool = False) -> Pat
     """Download one season's parquet into the volume and return its path."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / f"play_by_play_{season}.parquet"
+    if dest.exists() and not overwrite:
+        log.info(f"Skipping {season} (already exists)")
+        return dest
     url = SOURCE_URL.format(season=season)
-
-    # TODO 1 — make the download safe to re-run.
-    #   a) If `dest` already exists and overwrite is False, log it and return `dest` without downloading.
-    #   b) Otherwise stream the file to a temporary path first (e.g. dest.with_suffix(".tmp")),
-    #      then rename it into place with os.replace(). Why: a half-finished download should
-    #      never sit at the real path where the next step would read it.
-    #   Hint: urllib.request.urlopen(url) gives you a file-like response; shutil.copyfileobj
-    #   copies one file-like object into another without loading it all into memory.
-    #   If this cell errors with a connection failure, your workspace blocks outbound downloads:
-    #   download the files on your laptop and upload them to the volume through Catalog Explorer.
-    raise NotImplementedError("TODO 1")
+    tmp = dest.with_suffix(".tmp")
+    log.info(f"Downloading {season} to {dest}")
+    """Write to a temp file first so a failed download never leaves a partial file at the real path."""
+    with urllib.request.urlopen(url) as response, open(tmp, "wb") as out_file:
+        shutil.copyfileobj(response, out_file)
+    os.replace(tmp, dest)
+    return dest
 
 # COMMAND ----------
 
