@@ -14,11 +14,6 @@ Why it's built this way
     * Idempotent: re-running a season replaces that season only, never duplicates it.
     * Traceable: every row records which file it came from and when it was loaded.
 
-How to use this file
-    The plumbing (config, logging, orchestration) is done. Five TODOs are yours.
-    Work them in order; each one runs on its own in its own cell, so you can test as you go.
-    Exam tie-ins are flagged with [EXAM].
-
 Run it from the Git folder: open the file, attach serverless compute, Run all.
 Later it becomes the first task of a Lakeflow Job.
 """
