@@ -67,10 +67,13 @@ def download_season(season: int, dest_dir: Path, overwrite: bool = False) -> Pat
     """Download one season's parquet into the volume and return its path."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / f"play_by_play_{season}.parquet"
+    # Skip seasons already landed so re-runs don't re-download; pass overwrite=True to refresh one.
     if dest.exists() and not overwrite:
         log.info(f"Skipping {season} (already exists)")
         return dest
     url = SOURCE_URL.format(season=season)
+    # Stream to a temp file, then rename: a failed download never leaves a partial
+    # file at the path read_season reads from.
     tmp = dest.with_suffix(".tmp")
     log.info(f"Downloading {season} to {dest}")
     """Write to a temp file first so a failed download never leaves a partial file at the real path."""
@@ -83,15 +86,14 @@ def download_season(season: int, dest_dir: Path, overwrite: bool = False) -> Pat
 
 def read_season(path: Path) -> DataFrame:
     """Read one landed parquet file and add lineage columns."""
+    # Bronze layer: keep every source column. The lineage columns record which file each
+    # row came from and when it was loaded, so any row can be traced back to its source.
     df = spark.read.parquet(str(path))
     df_with_lineage = (
         df.withColumn("_source_file", F.col("_metadata.file_path"))
         .withColumn("_ingested_at", F.current_timestamp())
     )
     return df_with_lineage
-    # why - read the file with Spark and add two lineage columns:
-    #   _source_file  : the file each row came from
-    #   _ingested_at  : when this load ran
 
 # COMMAND ----------
 
@@ -119,7 +121,9 @@ def validate(df: DataFrame, season: int) -> None:
 # COMMAND ----------
 
 def write_season(df: DataFrame, season: int) -> None:
-    """Write one season into the Delta table, replacing only that season."""
+    # First run creates the table. After that, replaceWhere replaces only this season,
+    # so re-running is idempotent and other seasons are untouched. mergeSchema lets
+    # columns that first appear in newer seasons extend the table.
     exists = spark.catalog.tableExists(TABLE)
     if not exists:
         df.write.format("delta").mode("overwrite").saveAsTable(TABLE)
@@ -133,7 +137,11 @@ def write_season(df: DataFrame, season: int) -> None:
 # COMMAND ----------
 
 def conform_to_table(df: DataFrame) -> DataFrame:
-    """Cast incoming columns to the existing table's types so seasons with drifted types still write."""
+    # nflverse occasionally changes a column's type between seasons (goal_to_go went from
+    # integer to double in 2024). mergeSchema can add columns but not change their types,
+    # so cast incoming columns to the table's existing types. The warning makes every cast
+    # visible, since a narrowing cast (double -> int) could silently drop information.
+
     if not spark.catalog.tableExists(TABLE):
         return df
     table_schema = spark.table(TABLE).schema
@@ -148,14 +156,11 @@ def conform_to_table(df: DataFrame) -> DataFrame:
 # COMMAND ----------
 
 def describe_table() -> None:
+    # Table and column comments make pbp_raw self-explanatory in Catalog Explorer
+    # for anyone who finds it without this repo.
     """Document the table in Unity Catalog so others (and Catalog Explorer) know what it is."""
-
-    # TODO 5 — run two SQL statements with spark.sql():
-    #   a) A table comment explaining what pbp_raw holds and where it comes from.
-    #   b) A column comment on `epa` (it's the modeling target downstream).
-    #   Syntax to look up: COMMENT ON TABLE ... IS '...';  ALTER TABLE ... ALTER COLUMN ... COMMENT '...'
-    #   [EXAM] Comments and tags are part of Unity Catalog governance and discovery.
-    raise NotImplementedError("TODO 5")
+    spark.sql(f"COMMENT ON TABLE {TABLE} IS 'pbp_raw is the play-by-play data from nflfastR. A single row is one play from an NFL game. It is downloaded from https://github.com/nflverse/nflfastR. This table is the raw, unfiltered layer of the data. (game_id, play_id) is the key and _source_file and _ingested_at are lineage columns.'")
+    spark.sql(f"ALTER TABLE {TABLE} ALTER COLUMN epa COMMENT 'Expected points added by the play from the perspective of the possession team (posteam).'")
 
 # COMMAND ----------
 
@@ -182,12 +187,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ### Check yourself once it runs
-# MAGIC 1. `SELECT season, COUNT(*) FROM workspace.nfl.pbp_raw GROUP BY season ORDER BY season` — three rows, ~45–50k plays each.
-# MAGIC 2. Run the whole notebook a second time. The counts must not change. If they double, TODO 4 isn't idempotent.
-# MAGIC 3. `DESCRIBE HISTORY workspace.nfl.pbp_raw` — one version per write. Then query an older one with `VERSION AS OF`. **[EXAM]** Delta time travel.
-# MAGIC 4. Open the table in Catalog Explorer and confirm your comments from TODO 5 show up.
