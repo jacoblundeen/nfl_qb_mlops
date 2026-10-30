@@ -54,14 +54,6 @@ KEY_COLUMNS = ["passer_id", "season", "week"]
 
 # COMMAND ----------
 
-df = spark.read.table(SOURCE_TABLE)
-
-# COMMAND ----------
-
-display(df.filter("qb_scramble = 1").select("passer_player_id", "passer_id", "rusher_player_id").limit(10))
-
-# COMMAND ----------
-
 def select_dropbacks(pbp: DataFrame) -> DataFrame:
     """Keep only the plays that count toward a QB's EPA per dropback, with the columns we need."""
     # Regular season only: playoff weeks cover a handful of teams against stronger opponents,
@@ -98,20 +90,22 @@ def select_dropbacks(pbp: DataFrame) -> DataFrame:
 
 def aggregate_qb_week(plays: DataFrame) -> DataFrame:
     """Roll dropbacks up to one row per passer per week."""
-
-    # TODO 2 — group by KEY_COLUMNS and compute:
-    #   n_dropbacks        count of plays
-    #   epa_sum            total EPA
-    #   epa_per_dropback   mean EPA (this is the model's target)
-    #   epa_var            sample variance of EPA (the model uses it for noise)
-    #   passer_name        one name per passer-week
-    #   posteam            the QB's team that week
-    #   Hints: .groupBy(*KEY_COLUMNS).agg(...); F.count, F.sum, F.avg, F.var_samp.
-    #   For name and team, a QB has one value per week, so F.first or F.max both work —
-    #   think about which is deterministic.
-    #   Watch for: var_samp of a single play is null (variance needs 2+ values). That's
-    #   expected for 1-dropback weeks; leave it null rather than inventing a number.
-    raise NotImplementedError("TODO 2")
+    # epa_per_dropback is the model's target; n_dropbacks tells the model how much to trust it.
+    # epa_var stays null for 1-dropback weeks: variance needs two plays, and filling it with 0
+    # would tell the model the noisiest weeks are the most precise.
+    # max() instead of first() for name and team: each passer-week has one value, and max()
+    # returns it the same way every run, so rebuilds are reproducible.
+    df = (plays.groupBy(KEY_COLUMNS)
+        .agg(
+            F.count("*").alias("n_dropbacks"),
+            F.sum("epa").alias("epa_sum"),
+            F.avg("epa").alias("epa_per_dropback"),
+            F.var_samp("epa").alias("epa_var"),
+            F.max("passer_name").alias("passer_name"),
+            F.max("posteam").alias("posteam")
+        ) 
+    )
+    return df
 
 # COMMAND ----------
 
