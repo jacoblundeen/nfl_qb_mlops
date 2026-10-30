@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 """
 build_qb_weekly.py — aggregate pbp_raw into one row per quarterback per week.
 
@@ -40,31 +44,55 @@ SCHEMA = "nfl"
 SOURCE_TABLE = f"{CATALOG}.{SCHEMA}.pbp_raw"
 TARGET_TABLE = f"{CATALOG}.{SCHEMA}.qb_weekly"
 
+SEASON_TYPE = "REG"
+PASSER_ID_COL = "passer_id"
+PASSER_NAME_COL = "passer"
+EPA_COL = "qb_epa"
+
 # The grain of the output table: exactly one row per combination of these.
 KEY_COLUMNS = ["passer_id", "season", "week"]
 
 # COMMAND ----------
 
+df = spark.read.table(SOURCE_TABLE)
+
+# COMMAND ----------
+
+display(df.filter("qb_scramble = 1").select("passer_player_id", "passer_id", "rusher_player_id").limit(10))
+
+# COMMAND ----------
+
 def select_dropbacks(pbp: DataFrame) -> DataFrame:
     """Keep only the plays that count toward a QB's EPA per dropback, with the columns we need."""
+    # Regular season only: playoff weeks cover a handful of teams against stronger opponents,
+    # which would skew week-to-week comparisons and the backtest.
+    # qb_dropback covers passes, sacks and scrambles: every play where the QB made the decision.
+    # Kneels and spikes are clock management, not QB performance, so they're excluded.
+    # Rows without a passer ID or EPA can't be attributed or measured, so they're dropped.
+    filtered = pbp.filter(
+        (F.col("season_type") == SEASON_TYPE)
+        & (F.col("qb_dropback") == 1)
+        & (F.col("qb_kneel") == 0)
+        & (F.col("qb_spike") == 0)
+        & F.col(PASSER_ID_COL).isNotNull()
+        & F.col(EPA_COL).isNotNull()
+    )
 
-    # TODO 1 — filter and slim down the play table. Four decisions, each worth a sentence
-    # in your "why" comment afterwards:
-    #   a) Season type: regular season only, or playoffs too? (column: season_type)
-    #   b) What counts as a dropback? nflfastR has a qb_dropback flag. Check whether
-    #      spikes and kneels should count, and confirm against the data dictionary.
-    #   c) Which ID identifies the QB? Compare passer_player_id with nflfastR's passer_id
-    #      on scramble plays — one of them is null when the QB runs. Pick the one that keeps
-    #      scrambles, and pull the matching name column.
-    #   d) Which EPA? Compare epa with qb_epa in the data dictionary. One credits the QB
-    #      differently on completions that end in a fumble after the catch.
-    #   Also drop rows where your chosen EPA or passer ID is null.
-    #   Return only: season, week, game_id, play_id, posteam, passer_id, passer_name, and your
-    #   EPA column renamed to `epa` (use .alias or withColumnRenamed so downstream code
-    #   doesn't care which one you chose).
-    #   Tip: before filtering, look at a few scramble rows:
-    #       display(pbp.filter("qb_scramble = 1").select("passer_player_id", "passer_id", "rusher_player_id").limit(10))
-    raise NotImplementedError("TODO 1")
+    # passer_id (not passer_player_id) is filled on scrambles too, so a QB's runs after dropping
+    # back count toward his dropbacks.
+    # qb_epa (not epa) credits the QB with EPA up to the catch when a receiver fumbles afterward,
+    # so the QB isn't charged for someone else's turnover.
+    # Fixed output names mean downstream code doesn't depend on which source columns are chosen.
+    return filtered.select(
+        "season",
+        "week",
+        "game_id",
+        "play_id",
+        "posteam",
+        F.col(PASSER_ID_COL).alias("passer_id"),
+        F.col(PASSER_NAME_COL).alias("passer_name"),
+        F.col(EPA_COL).alias("epa"),
+    )
 
 # COMMAND ----------
 
