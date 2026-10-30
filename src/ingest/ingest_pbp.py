@@ -136,13 +136,13 @@ def conform_to_table(df: DataFrame) -> DataFrame:
     """Cast incoming columns to the existing table's types so seasons with drifted types still write."""
     if not spark.catalog.tableExists(TABLE):
         return df
-
     table_schema = spark.table(TABLE).schema
-    # For each field in table_schema:
-    #   - skip it if df doesn't have that column
-    #   - if df's type for that column differs from the table's type:
-    #       log the column name and both types
-    #       replace the column in df with a cast to the table's type
+    for field_name in table_schema.fieldNames():
+        if field_name not in df.columns:
+            continue
+        if table_schema[field_name].dataType != df.schema[field_name].dataType:
+            log.warning(f"Casting {field_name} from {df.schema[field_name].dataType} to {table_schema[field_name].dataType} to match {TABLE}")
+            df = df.withColumn(field_name, F.col(field_name).cast(table_schema[field_name].dataType))
     return df
 
 # COMMAND ----------
@@ -170,6 +170,9 @@ def main() -> None:
         log.info("Season %s: validating", season)
         validate(df, season)
 
+        log.info(f"Season {season}: casting incoming columns to match existing table")
+        df = conform_to_table(df)
+
         log.info("Season %s: writing to %s", season, TABLE)
         write_season(df, season)
 
@@ -179,11 +182,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-# COMMAND ----------
-
-df24 = read_season(VOLUME_DIR / "play_by_play_2022.parquet")
-display(df24.groupBy("goal_to_go").count().orderBy("goal_to_go"))
 
 # COMMAND ----------
 
