@@ -111,14 +111,24 @@ def aggregate_qb_week(plays: DataFrame) -> DataFrame:
 
 def check_grain(weekly: DataFrame, plays: DataFrame) -> None:
     """Confirm the aggregate has the intended grain and didn't lose or invent plays."""
+    weekly_n_rows = weekly.count()
+    weekly_distinct = weekly.select(KEY_COLUMNS).distinct().count()
+    plays_n_rows = plays.count()
 
-    # TODO 3 — two checks, each raising ValueError with a specific message:
-    #   a) One row per (passer_id, season, week): total rows == distinct key rows.
-    #      (Same idea as Check 4 in ingest's validate.)
-    #   b) Nothing lost in aggregation: the sum of n_dropbacks equals the number of rows
-    #      in `plays`.
-    #   Then log the row count and the number of distinct passers.
-    raise NotImplementedError("TODO 3")
+    # One row per (passer_id, season, week) is what makes this a valid feature table:
+    #   the primary key in register_as_feature_table depends on it.
+    if weekly_n_rows != weekly_distinct:
+        raise ValueError(f"Duplicate passer-weeks: {weekly_n_rows - weekly_distinct} rows share a key")
+
+    # Every dropback should land in exactly one passer-week. A mismatch means the
+    #   groupBy dropped rows (e.g. a null key) or double-counted them.
+    n_dropbacks_total = weekly.agg(F.sum("n_dropbacks")).first()[0]
+    if n_dropbacks_total != plays_n_rows:
+        raise ValueError(f"Lost or invented plays: {n_dropbacks_total} dropbacks in weekly vs {plays_n_rows} plays")
+
+    # Count passers by ID: nflfastR names are abbreviated, so two QBs can share one.
+    n_passers = weekly.select("passer_id").distinct().count()
+    log.info(f"Built {weekly_n_rows} passer-weeks from {plays_n_rows} dropbacks, {n_passers} distinct passers")
 
 # COMMAND ----------
 
@@ -171,6 +181,10 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+# COMMAND ----------
+
+check_grain(weekly.union(weekly.limit(1)), plays)
 
 # COMMAND ----------
 
