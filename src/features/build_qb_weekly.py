@@ -196,14 +196,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ### Check yourself once it runs
-# MAGIC 1. Season leaders pass the smell test:
-# MAGIC    `SELECT season, passer_name, SUM(epa_sum) / SUM(n_dropbacks) AS epa_db, SUM(n_dropbacks) AS db FROM workspace.nfl.qb_weekly GROUP BY season, passer_name HAVING db >= 300 ORDER BY season, epa_db DESC`
-# MAGIC    The top of each season should be quarterbacks you'd expect. If a backup tops the list, recheck the filters in TODO 1.
-# MAGIC 2. See why the model exists: `SELECT * FROM workspace.nfl.qb_weekly WHERE n_dropbacks < 5 ORDER BY epa_per_dropback DESC LIMIT 10`.
-# MAGIC    Tiny samples produce extreme EPA per dropback. Those are the rows shrinkage pulls toward the league mean.
-# MAGIC 3. Run main() twice. Row count unchanged, and the primary key still shows in Catalog Explorer.
