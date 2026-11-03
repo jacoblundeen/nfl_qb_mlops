@@ -143,20 +143,35 @@ def write_table(weekly: DataFrame) -> None:
 
 def register_as_feature_table() -> None:
     """Add the key constraint and comments so qb_weekly works as a Unity Catalog feature table."""
+    # A primary key can't include nullable columns. write_table rebuilds the table every run,
+    #   so the NOT NULL settings are re-applied each time rather than assumed to persist.
+    for column in KEY_COLUMNS:
+        spark.sql(f"ALTER TABLE {TARGET_TABLE} ALTER COLUMN {column} SET NOT NULL")
 
-    # TODO 4 — run these with spark.sql(), using TARGET_TABLE in f-strings:
-    #   a) Make each KEY_COLUMNS column NOT NULL. A primary key can't include nullable columns.
-    #      Syntax to look up: ALTER TABLE ... ALTER COLUMN ... SET NOT NULL
-    #   b) Add a primary key constraint on KEY_COLUMNS.
-    #      Syntax to look up: ALTER TABLE ... ADD CONSTRAINT <name> PRIMARY KEY (...)
-    #      Gotcha: write_table overwrites the table every run. Check whether the constraint
-    #      survives an overwrite, and if adding it twice errors, make this step safe to re-run.
-    #   c) A table comment (what one row is, its source, why small samples are kept) and a
-    #      column comment on epa_per_dropback. No apostrophes, same lesson as ingest.
-    #   [EXAM] In Unity Catalog, any Delta table with a primary key is a feature table that
-    #   FeatureEngineeringClient can look up and join for training. Know that, and know that
-    #   timeseries keys exist for point-in-time lookups.
-    raise NotImplementedError("TODO 4")
+    # Drop-then-add keeps re-runs safe whether or not the overwrite kept the old constraint.
+    # The primary key is what makes qb_weekly a Unity Catalog feature table that
+    #   FeatureEngineeringClient can look up and join to training data.
+    constraint_name = f"{TARGET_TABLE.split('.')[-1]}_pk"
+    spark.sql(f"ALTER TABLE {TARGET_TABLE} DROP CONSTRAINT IF EXISTS {constraint_name}")
+    spark.sql(
+        f"ALTER TABLE {TARGET_TABLE} ADD CONSTRAINT {constraint_name} "
+        f"PRIMARY KEY ({', '.join(KEY_COLUMNS)})"
+    )
+
+    # Comments make the table self-explanatory in Catalog Explorer for anyone without this repo.
+    #   No apostrophes: they would end the SQL string early.
+    spark.sql(
+        f"COMMENT ON TABLE {TARGET_TABLE} IS "
+        f"'One row per quarterback per regular-season week, keyed by passer_id, season and week. "
+        f"Built from {SOURCE_TABLE}, which holds nflverse play-by-play data. "
+        f"Weeks with very few dropbacks are kept on purpose: the downstream Bayesian shrinkage model "
+        f"decides how much to trust each week based on its sample size.'"
+    )
+    spark.sql(
+        f"ALTER TABLE {TARGET_TABLE} ALTER COLUMN epa_per_dropback COMMENT "
+        f"'Mean qb_epa over the quarterback dropbacks in that week: passes, sacks and scrambles, "
+        f"with kneels and spikes excluded. Target variable for the shrinkage model.'"
+    )
 
 # COMMAND ----------
 
@@ -181,10 +196,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-# COMMAND ----------
-
-check_grain(weekly.union(weekly.limit(1)), plays)
 
 # COMMAND ----------
 
