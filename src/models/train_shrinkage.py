@@ -1,4 +1,12 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# dependencies = [
+#   "pymc",
+#   "arviz",
+# ]
+# ///
 """
 train_shrinkage.py — backtest the shrinkage model against a raw-average baseline, track both
 in MLflow, and register the shrinkage model in Unity Catalog.
@@ -95,14 +103,12 @@ def backtest_folds(weekly: pd.DataFrame):
 
 def baseline_predict(history: pd.DataFrame) -> pd.Series:
     """Raw average: each QB's EPA per dropback over all weeks in history. Indexed by passer_id."""
-
-    # TODO 1 — return a Series indexed by passer_id.
-    #   Use the dropback-weighted average (total epa_sum / total n_dropbacks per passer),
-    #   not the mean of the weekly epa_per_dropback values.
-    #   Before you write it, work out why: what does a plain mean of weekly means do to a
-    #   QB who threw 3 passes in one week and 40 in each of the others?
-    #   Hint: groupby("passer_id") then sum the two columns, then divide.
-    raise NotImplementedError("TODO 1")
+    # Total EPA over total dropbacks weights every play equally. A plain mean of weekly
+    #   averages would give a 3-dropback cameo the same weight as a 40-dropback start,
+    #   letting one noisy week swing a starter's number.
+    # Select the two columns before summing so the name and team strings aren't aggregated.
+    grouped = history.groupby("passer_id")[["epa_sum", "n_dropbacks"]].sum()
+    return grouped["epa_sum"] / grouped["n_dropbacks"]
 
 # COMMAND ----------
 
@@ -191,7 +197,7 @@ class QBShrinkageModel(mlflow.pyfunc.PythonModel):
 def main() -> None:
     weekly = load_weekly()
     log.info("Loaded %s QB-weeks from %s", len(weekly), FEATURE_TABLE)
-
+    
     results = run_backtest(weekly)
     baseline_metrics = compute_metrics(results, "pred_baseline")
     shrinkage_metrics = compute_metrics(results, "pred_shrinkage")
@@ -229,6 +235,10 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+# COMMAND ----------
+
+baseline_predict(weekly[(weekly.season == 2024) & (weekly.week < 5)]).sort_values().tail()
 
 # COMMAND ----------
 
