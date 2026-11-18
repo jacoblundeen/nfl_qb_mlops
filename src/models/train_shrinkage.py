@@ -113,34 +113,26 @@ def baseline_predict(history: pd.DataFrame) -> pd.Series:
 # COMMAND ----------
 
 def shrinkage_predict(history: pd.DataFrame) -> tuple[pd.Series, float]:
-    """Fit the hierarchical model on history.
+    """Fit the hierarchical model on history. Returns (per-passer posterior means, league mean)."""
+    # 1. Data prep: PyMC needs integer indices, not passer_id strings.
+    passer_idx, passers = pd.factorize(history["passer_id"])
+    y = history["epa_per_dropback"].to_numpy()
+    n = history["n_dropbacks"].to_numpy()
 
-    Returns (posterior mean of each QB's true EPA per dropback indexed by passer_id,
-             posterior mean of the league average).
-    """
+    # 2. Model
+    with pm.Model():
+        mu = pm.Normal("mu", mu=0.0, sigma= 0.08)        # league-average EPA per dropback
+        tau = pm.HalfNormal("tau", sigma= 0.26)          # spread of true QB quality
+        sigma = pm.HalfNormal("sigma", sigma= 3.0)      # per-play EPA noise
+        theta = pm.Normal("theta", mu=mu, sigma=tau, shape=len(passers))
+        pm.Normal("y_obs", mu=theta[passer_idx], sigma=sigma / np.sqrt(n), observed=y)
+        idata = pm.sample(**PYMC_SETTINGS, progressbar=False)
 
-    # TODO 2 — adapt your existing PyMC model from nfl_pff_bayesian to this target.
-    #   The structure carries over directly; only the inputs change:
-    #     old: PFF grade per QB-week, weighted by snaps
-    #     new: epa_per_dropback per QB-week, weighted by n_dropbacks
-    #   The standard form, if you want to check yours against it:
-    #     mu      ~ league average                         (prior centered near 0 for EPA)
-    #     tau     ~ how spread out true QB quality is      (HalfNormal)
-    #     sigma   ~ per-play noise                          (HalfNormal)
-    #     theta_j ~ Normal(mu, tau)                         one per passer
-    #     y_ij    ~ Normal(theta_j, sigma / sqrt(n_ij))     observed weekly EPA per dropback
-    #   That last line is where small samples get down-weighted: few dropbacks, wide likelihood.
-    #   Notes:
-    #     * Map passer_id to integer indices for theta (pd.factorize does this) and keep the
-    #       mapping so you can label the output Series.
-    #     * Estimate one shared sigma inside the model rather than using epa_var: epa_var is
-    #       null for 1-dropback weeks, and a shared sigma handles those for free.
-    #     * Sample with pm.sample(**PYMC_SETTINGS, progressbar=False).
-    #     * Posterior means: idata.posterior["theta"].mean(dim=("chain", "draw")).
-    #   If your existing model lives in src/models/, import and reuse it instead of
-    #   rewriting it here. Databricks puts the Git folder root on the import path; if the
-    #   import fails, add it with sys.path.append.
-    raise NotImplementedError("TODO 2")
+    # 3. Summarize: average over chains and draws.
+    theta_mean = idata.posterior["theta"].mean(dim=("chain", "draw")).to_numpy()
+    mu_mean = float(idata.posterior["mu"].mean())
+    # A week's average over n plays has noise sigma / sqrt(n): low-volume weeks get a wide likelihood and are pulled toward mu.
+    return pd.Series(theta_mean, index=passers), mu_mean
 
 # COMMAND ----------
 
@@ -235,10 +227,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-# COMMAND ----------
-
-baseline_predict(weekly[(weekly.season == 2024) & (weekly.week < 5)]).sort_values().tail()
 
 # COMMAND ----------
 
