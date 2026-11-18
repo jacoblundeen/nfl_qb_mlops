@@ -157,15 +157,23 @@ def run_backtest(weekly: pd.DataFrame) -> pd.DataFrame:
 
 def compute_metrics(results: pd.DataFrame, pred_col: str) -> dict:
     """Error metrics for one model's predictions."""
+    # pred_col is a column name, so one function scores both models on identical rows.
+    errors = results[pred_col] - results["actual"]
 
-    # TODO 3 — return a dict with:
-    #   "mae"   mean absolute error of pred_col vs actual
-    #   "rmse"  root mean squared error
-    #   and per-season MAE as "mae_2022", "mae_2023", "mae_2024"
-    #   MLflow metric values must be plain floats, so convert numpy types with float().
-    #   Optional, worth thinking about: should a 45-dropback week count more than a 15-dropback
-    #   week in the error? If you add a dropback-weighted MAE, log it alongside, not instead.
-    raise NotImplementedError("TODO 3")
+    # MAE is the typical miss in EPA per dropback; RMSE weights big misses more heavily,
+    #   so the two together show whether a model fails often or fails badly.
+    # float(): MLflow metrics are plain floats, and this keeps every value the same type.
+    metrics = {
+        "mae": float(errors.abs().mean()),
+        "rmse": float(np.sqrt((errors**2).mean())),
+    }
+
+    # Group by the seasons actually present, so a shortened test run never logs NaN.
+    per_season = errors.abs().groupby(results["season"]).mean()
+    for season, mae in per_season.items():
+        metrics[f"mae_{season}"] = float(mae)
+
+    return metrics
 
 # COMMAND ----------
 
