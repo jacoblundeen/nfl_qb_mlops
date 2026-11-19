@@ -202,19 +202,43 @@ def main() -> None:
     baseline_metrics = compute_metrics(results, "pred_baseline")
     shrinkage_metrics = compute_metrics(results, "pred_shrinkage")
 
-    # TODO 4 — track the backtest in MLflow:
-    #   * One parent run named "backtest". Log the config that defines the experiment as params:
-    #     SEASONS, FIRST_EVAL_WEEK, MIN_EVAL_DROPBACKS, the scored row count.
-    #   * Inside it, two nested runs, "baseline" and "shrinkage". Log each model's metrics in its
-    #     own run. The shrinkage run also logs PYMC_SETTINGS as params.
-    #   * Back in the parent run, log:
-    #       - the MAE improvement of shrinkage over baseline, as a percent, as a metric
-    #       - `results` as a CSV artifact, so every prediction can be inspected later
-    #   Hints: mlflow.start_run(run_name=..., nested=True); log_params / log_metrics take dicts;
-    #   mlflow.log_table(results, "backtest_results.json") or write a CSV to a temp dir and
-    #   mlflow.log_artifact it.
-    #   [EXAM] Know parent/nested runs, params vs metrics vs artifacts vs tags, and how to
-    #   compare runs side by side in the experiment UI.
+    # Parent run holds what defines the experiment (config, row count) and the head-to-head result;
+    #   each model gets its own nested run so the experiment UI can compare them side by side.
+    # model_type tags let runs be filtered and grouped in the UI across future experiments.
+    # PYMC_SETTINGS go only in the shrinkage run: they describe that model, not the baseline.
+    # MAE improvement lives in the parent because it's a comparison, not a property of either model.
+    # The full results CSV makes every prediction inspectable later, not just the summary metrics.
+    with mlflow.start_run(run_name="backtest"):
+        # Log parent experiment config parameters
+        mlflow.log_params({
+            "seasons": SEASONS,
+            "first_eval_week": FIRST_EVAL_WEEK,
+            "min_eval_dropbacks": MIN_EVAL_DROPBACKS,
+            "scored_row_count": len(results)
+        })
+
+        # Nested run for baseline model
+        with mlflow.start_run(run_name = "baseline", nested=True):
+            mlflow.set_tag("model_type", "raw_average")
+            mlflow.log_metrics(baseline_metrics)
+        
+        # Nested run for shrinkage model
+        with mlflow.start_run(run_name = "shrinkage", nested=True):
+            mlflow.set_tag("model_type", "hierarchical_bayes")
+            mlflow.log_metrics(shrinkage_metrics)
+            mlflow.log_params(PYMC_SETTINGS)
+        
+        # Calculate and log MAE improvement (%) in the parent run
+        base_mae = baseline_metrics["mae"]
+        shrink_mae = shrinkage_metrics["mae"]
+        mae_improvement = ((base_mae - shrink_mae) / base_mae) * 100.0
+        mlflow.log_metric("mae_improvement", mae_improvement)
+
+        # Save 'results' as a CSV artifcat via a temporary directory
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            csv_path = Path(tmp_dir, "backtest_results.csv")
+            results.to_csv(csv_path, index=False)
+            mlflow.log_artifact(csv_path)
 
     # TODO 6 — fit the production model and register it:
     #   a) Fit shrinkage_predict on the latest season's weeks only (it predicts the next week of
