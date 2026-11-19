@@ -181,16 +181,28 @@ class QBShrinkageModel(mlflow.pyfunc.PythonModel):
     """Serves shrunk EPA-per-dropback estimates: a lookup of posterior means, with the league
     mean for any passer the model hasn't seen."""
 
-    # TODO 5 — implement two methods.
-    #   load_context(self, context):
-    #     Read the JSON file at context.artifacts["posterior"] (written in TODO 6) and keep
-    #     the per-passer estimates and the league mean on self.
-    #   predict(self, context, model_input, params=None):
-    #     model_input is a pandas DataFrame with a passer_id column. Return a DataFrame with
-    #     passer_id and epa_per_dropback_est, using the league mean for unknown passers.
-    #   [EXAM] load_context runs once when the model loads; predict runs per request. Anything
-    #   expensive belongs in load_context.
-    pass
+    # Runs once when the model loads, so the file read happens once, not per request.
+    # Direct key access: a missing key should fail at load, not silently serve league means.
+    def load_context(self, context):
+        with open(context.artifacts["posterior"], "r", encoding="utf-8") as f:
+            posterior = json.load(f)
+        self.passer_estimates = posterior["passers"]
+        self.league_mean = float(posterior["league_mean"])
+
+    # JSON keys are always strings, so IDs are cast to str before the lookup.
+    # Unseen passers get the league mean: with no data, the prior is the best estimate,
+    #   the same answer the hierarchical model gives a QB with zero dropbacks.
+    def predict(self, context, model_input, params=None):
+        estimates = (
+            model_input["passer_id"]
+            .astype(str)
+            .map(self.passer_estimates)
+            .fillna(self.league_mean)
+        )
+        return pd.DataFrame({
+            "passer_id": model_input["passer_id"],
+            "epa_per_dropback_est": estimates.astype(float),
+        })
 
 # COMMAND ----------
 
@@ -204,9 +216,9 @@ def main() -> None:
 
     # Parent run holds what defines the experiment (config, row count) and the head-to-head result;
     #   each model gets its own nested run so the experiment UI can compare them side by side.
-    # model_type tags let runs be filtered and grouped in the UI across future experiments.
-    # PYMC_SETTINGS go only in the shrinkage run: they describe that model, not the baseline.
-    # MAE improvement lives in the parent because it's a comparison, not a property of either model.
+    #   model_type tags let runs be filtered and grouped in the UI across future experiments.
+    #   PYMC_SETTINGS go only in the shrinkage run: they describe that model, not the baseline.
+    #   MAE improvement lives in the parent because it's a comparison, not a property of either model.
     # The full results CSV makes every prediction inspectable later, not just the summary metrics.
     with mlflow.start_run(run_name="backtest"):
         # Log parent experiment config parameters
