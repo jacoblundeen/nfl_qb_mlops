@@ -50,6 +50,9 @@ import pandas as pd
 import pymc as pm
 from mlflow.models import infer_signature
 from pyspark.sql import SparkSession
+from packaging.version import Version
+from mlflow import MlflowClient
+from types import SimpleNamespace
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", force=True)
 log = logging.getLogger("train_shrinkage")
@@ -246,39 +249,69 @@ def main() -> None:
         mae_improvement = ((base_mae - shrink_mae) / base_mae) * 100.0
         mlflow.log_metric("mae_improvement", mae_improvement)
 
-        # Save 'results' as a CSV artifcat via a temporary directory
+        # Save 'results' as a CSV artifact via a temporary directory
         with tempfile.TemporaryDirectory() as tmp_dir:
             csv_path = Path(tmp_dir, "backtest_results.csv")
             results.to_csv(csv_path, index=False)
-            mlflow.log_artifact(csv_path)
+            mlflow.log_artifact(str(csv_path))
 
-    # TODO 6 — fit the production model and register it:
-    #   a) Fit shrinkage_predict on the latest season's weeks only (it predicts the next week of
-    #      that season, so earlier seasons would dilute it).
-    #   b) Write {"league_mean": ..., "passers": {passer_id: estimate, ...}} to a JSON file
-    #      in a temp directory.
-    #   c) Build an input example (a small DataFrame of a few passer_ids) and infer a signature
-    #      from it and the model's output.
-    #   d) In a new run named "register", log the model with mlflow.pyfunc.log_model:
-    #      python_model=QBShrinkageModel(), artifacts={"posterior": <json path>}, signature,
-    #      input_example, registered_model_name=MODEL_NAME.
-    #      Newer MLflow takes name=..., older takes artifact_path=...; check mlflow.__version__.
-    #   e) Point the alias "champion" at the new version with MlflowClient().set_registered_model_alias.
-    #   [EXAM] Models registered in Unity Catalog must have a signature. Aliases (champion,
-    #   challenger) replaced the old Staging/Production stages.
-    raise NotImplementedError("TODOs 4 and 6")
+    # Fit on the latest season only: the model predicts the next week of that season,
+    #   and earlier seasons would blend in QBs and form that no longer apply.
+    # The posterior is saved as plain JSON so serving needs only pandas, not PyMC.
+    # Running the real model on the example both smoke-tests it and makes the signature
+    #   describe what predict() actually returns. Unity Catalog requires a signature.
+    # log_model runs inside the temp directory block: MLflow copies the artifact during
+    #   logging, before the directory is deleted.
+    # The champion alias marks the version to serve; future retrains register a new version
+    #   and move the alias only if they beat it.
+    latest_season = weekly["season"].max()
+    latest_season_df = weekly[weekly["season"] == latest_season]
+    passer_estimates, league_mean = shrinkage_predict(latest_season_df)
 
+    posterior_payload = {
+        "league_mean": float(league_mean),
+        "passers": {str(pid): float(est) for pid, est in passer_estimates.items()}
+    }
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        posterior_path = Path(tmp_dir, "posterior.json")
+        with open(posterior_path, "w", encoding="utf-8") as f:
+            json.dump(posterior_payload, f, indent=2)
+
+        sample_ids = list(posterior_payload["passers"].keys())[:5]
+        input_example = pd.DataFrame({"passer_id": sample_ids})
+
+        model = QBShrinkageModel()
+        model.load_context(SimpleNamespace(artifacts={"posterior": str(posterior_path)}))
+        sample_output = model.predict(None, input_example)
+
+        signature = infer_signature(input_example, sample_output)
+
+        with mlflow.start_run(run_name="register"):
+            mlflow.log_param("trained_on_season", int(latest_season))
+            log_kwargs = {
+                "python_model": QBShrinkageModel(),
+                "artifacts": {"posterior": str(posterior_path)},
+                "signature": signature,
+                "input_example": input_example,
+                "registered_model_name": MODEL_NAME
+            }
+
+            if Version(mlflow.__version__) >= Version("3.0.0"):
+                log_kwargs["name"] = "model"
+            else:
+                log_kwargs["artifact_path"] = "model"
+            
+            model_info = mlflow.pyfunc.log_model(**log_kwargs)
+
+    client = MlflowClient()
+    client.set_registered_model_alias(
+        name=MODEL_NAME,
+        alias="champion",
+        version=model_info.registered_model_version
+    )
+
+    log.info("Registered %s version %s as champion", MODEL_NAME, model_info.registered_model_version)
 
 if __name__ == "__main__":
     main()
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ### Check yourself once it runs
-# MAGIC 1. Open the experiment (Experiments in the sidebar). Select the baseline and shrinkage runs and click Compare: shrinkage MAE should be lower, as it was in the original project.
-# MAGIC 2. Open the backtest_results artifact. Sort by n_dropbacks: the gap between the two predictions should be largest for QBs with thin history.
-# MAGIC 3. In Catalog Explorer, find qb_epa_shrinkage under workspace.nfl. Version 1 should carry the champion alias.
-# MAGIC 4. Load it back and predict:
-# MAGIC    `mlflow.pyfunc.load_model(f"models:/{MODEL_NAME}@champion").predict(pd.DataFrame({"passer_id": ["<a real id>", "unknown"]}))`
-# MAGIC    The unknown passer should get the league mean.
