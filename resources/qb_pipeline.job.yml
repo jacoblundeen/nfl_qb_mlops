@@ -1,0 +1,52 @@
+resources:
+  jobs:
+    New_Job_2026_12_18_15_00_33:
+      name: New Job 2026-12-18 15:00:33
+      email_notifications:
+        on_success:
+          - jacob.lundeen@gmail.com
+        on_failure:
+          - jacob.lundeen@gmail.com
+      tasks:
+        - task_key: data_ingest
+          notebook_task:
+            notebook_path: src/ingest/ingest_pbp.py
+            source: GIT
+          max_retries: 2
+          min_retry_interval_millis: 300000
+          disable_auto_optimization: false
+          environment_key: Default
+        - task_key: features
+          depends_on:
+            - task_key: data_ingest
+          notebook_task:
+            notebook_path: src/features/build_qb_weekly.py
+            source: GIT
+          max_retries: 2
+          min_retry_interval_millis: 300000
+          disable_auto_optimization: false
+          environment_key: Default
+        - task_key: train
+          depends_on:
+            - task_key: features
+          notebook_task:
+            notebook_path: src/models/train_shrinkage.py
+            source: GIT
+          environment_key: Default
+      git_source:
+        git_url: https://github.com/jacoblundeen/nfl_qb_mlops
+        git_provider: gitHub
+        git_branch: main
+      queue:
+        enabled: true
+      parameters:
+        - name: catalog
+          default: workspace
+        - name: schema
+          default: nfl
+      environments:
+        - environment_key: Default
+          spec:
+            environment_version: "6"
+      performance_target: PERFORMANCE_OPTIMIZED
+      parent_path: /Workspace/Users/jacob.lundeen@gmail.com
