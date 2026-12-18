@@ -63,8 +63,12 @@ spark = SparkSession.builder.getOrCreate()
 # COMMAND ----------
 
 # ---- Config ---------------------------------------------------------------
-CATALOG = "workspace"
-SCHEMA = "nfl"
+dbutils.widgets.text("catalog", "workspace")
+CATALOG = dbutils.widgets.get("catalog")
+
+dbutils.widgets.text("schema", "nfl")
+SCHEMA = dbutils.widgets.get("schema")
+
 FEATURE_TABLE = f"{CATALOG}.{SCHEMA}.qb_weekly"
 MODEL_NAME = f"{CATALOG}.{SCHEMA}.qb_epa_shrinkage"   # [EXAM] UC models use catalog.schema.model
 
