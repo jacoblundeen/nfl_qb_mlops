@@ -20,8 +20,6 @@ Why it's built this way
       so a plain overwrite is simpler and can never drift out of sync with its source.
     * Primary key on the grain, so Databricks Feature Engineering treats it as a feature table.
 
-Four TODOs, in order. Test each in its own cell before wiring into main().
-Exam tie-ins are flagged with [EXAM].
 """
 
 # COMMAND ----------
@@ -39,8 +37,12 @@ spark = SparkSession.builder.getOrCreate()
 # COMMAND ----------
 
 # ---- Config ---------------------------------------------------------------
-CATALOG = "workspace"
-SCHEMA = "nfl"
+dbutils.widgets.text("catalog", "workspace")
+CATALOG = dbutils.widgets.get("catalog")
+
+dbutils.widgets.text("schema", "nfl")
+SCHEMA = dbutils.widgets.get("schema")
+
 SOURCE_TABLE = f"{CATALOG}.{SCHEMA}.pbp_raw"
 TARGET_TABLE = f"{CATALOG}.{SCHEMA}.qb_weekly"
 
