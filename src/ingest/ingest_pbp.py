@@ -37,8 +37,12 @@ spark = SparkSession.builder.getOrCreate()
 # COMMAND ----------
 
 # ---- Config ---------------------------------------------------------------
-CATALOG = "workspace"          # change if SELECT current_catalog() returned something else
-SCHEMA = "nfl"
+dbutils.widgets.text("catalog", "workspace")
+CATALOG = dbutils.widgets.get("catalog")
+
+dbutils.widgets.text("schema", "nfl")
+SCHEMA = dbutils.widgets.get("schema")
+
 TABLE = f"{CATALOG}.{SCHEMA}.pbp_raw"
 VOLUME_DIR = Path(f"/Volumes/{CATALOG}/{SCHEMA}/raw/pbp")
 
