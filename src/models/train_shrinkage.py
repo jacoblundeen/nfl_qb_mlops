@@ -25,8 +25,6 @@ Why it's built this way
     * The registered model is a lookup of posterior means, not a PyMC model. Serving it needs
       only pandas, so the endpoint is light and fast; PyMC runs only at training time.
 
-Six TODOs. TODO 2 is the big one: it adapts your existing PyMC model to the EPA target.
-Exam tie-ins are flagged with [EXAM].
 """
 
 # COMMAND ----------
