@@ -29,14 +29,6 @@ Why it's built this way
 
 # COMMAND ----------
 
-# MAGIC %pip install pymc arviz
-
-# COMMAND ----------
-
-dbutils.library.restartPython()
-
-# COMMAND ----------
-
 import json
 import logging
 import tempfile
